@@ -1,98 +1,176 @@
-import { Image } from 'expo-image';
-import { Platform, StyleSheet } from 'react-native';
+import StartScreen from '@/components/StartScreen';
+import Matter from 'matter-js';
+import React, { useEffect, useRef, useState } from 'react';
+import { Platform, StatusBar, StyleSheet, View } from 'react-native';
 
-import { HelloWave } from '@/components/hello-wave';
-import ParallaxScrollView from '@/components/parallax-scroll-view';
-import { ThemedText } from '@/components/themed-text';
-import { ThemedView } from '@/components/themed-view';
-import { Link } from 'expo-router';
+const PLAYER_SIZE = 40;
+const FLOOR_HEIGHT = 50;
+const PLATFORM_WIDTH = 100;
+const PLATFORM_HEIGHT = 20;
 
 export default function HomeScreen() {
-  return (
-    <ParallaxScrollView
-      headerBackgroundColor={{ light: '#A1CEDC', dark: '#1D3D47' }}
-      headerImage={
-        <Image
-          source={require('@/assets/images/partial-react-logo.png')}
-          style={styles.reactLogo}
-        />
-      }>
-      <ThemedView style={styles.titleContainer}>
-        <ThemedText type="title">Welcome!</ThemedText>
-        <HelloWave />
-      </ThemedView>
-      <ThemedView style={styles.stepContainer}>
-        <ThemedText type="subtitle">Step 1: Try it</ThemedText>
-        <ThemedText>
-          Edit <ThemedText type="defaultSemiBold">app/(tabs)/index.tsx</ThemedText> to see changes.
-          Press{' '}
-          <ThemedText type="defaultSemiBold">
-            {Platform.select({
-              ios: 'cmd + d',
-              android: 'cmd + m',
-              web: 'F12',
-            })}
-          </ThemedText>{' '}
-          to open developer tools.
-        </ThemedText>
-      </ThemedView>
-      <ThemedView style={styles.stepContainer}>
-        <Link href="/modal">
-          <Link.Trigger>
-            <ThemedText type="subtitle">Step 2: Explore</ThemedText>
-          </Link.Trigger>
-          <Link.Preview />
-          <Link.Menu>
-            <Link.MenuAction title="Action" icon="cube" onPress={() => alert('Action pressed')} />
-            <Link.MenuAction
-              title="Share"
-              icon="square.and.arrow.up"
-              onPress={() => alert('Share pressed')}
-            />
-            <Link.Menu title="More" icon="ellipsis">
-              <Link.MenuAction
-                title="Delete"
-                icon="trash"
-                destructive
-                onPress={() => alert('Delete pressed')}
-              />
-            </Link.Menu>
-          </Link.Menu>
-        </Link>
+  const [running, setRunning] = useState(false);
+  const engineRef = useRef<Matter.Engine | null>(null);
+  const playerRef = useRef<Matter.Body | null>(null);
+  const requestRef = useRef<number>();
+  const keysPressed = useRef<Set<string>>(new Set());
 
-        <ThemedText>
-          {`Tap the Explore tab to learn more about what's included in this starter app.`}
-        </ThemedText>
-      </ThemedView>
-      <ThemedView style={styles.stepContainer}>
-        <ThemedText type="subtitle">Step 3: Get a fresh start</ThemedText>
-        <ThemedText>
-          {`When you're ready, run `}
-          <ThemedText type="defaultSemiBold">npm run reset-project</ThemedText> to get a fresh{' '}
-          <ThemedText type="defaultSemiBold">app</ThemedText> directory. This will move the current{' '}
-          <ThemedText type="defaultSemiBold">app</ThemedText> to{' '}
-          <ThemedText type="defaultSemiBold">app-example</ThemedText>.
-        </ThemedText>
-      </ThemedView>
-    </ParallaxScrollView>
+  useEffect(() => {
+    if (!running) return;
+
+    // Create physics engine
+    const engine = Matter.Engine.create({ enableSleeping: false });
+    engineRef.current = engine;
+
+    // Create player
+    const player = Matter.Bodies.rectangle(50, 200, PLAYER_SIZE, PLAYER_SIZE, { 
+      label: 'Player',
+      friction: 0.001,
+      restitution: 0
+    });
+    playerRef.current = player;
+
+    // Create floor and platforms
+    const floor = Matter.Bodies.rectangle(200, 500, 400, FLOOR_HEIGHT, { 
+      isStatic: true, 
+      label: 'Floor' 
+    });
+    const platform1 = Matter.Bodies.rectangle(300, 350, PLATFORM_WIDTH, PLATFORM_HEIGHT, { 
+      isStatic: true, 
+      label: 'Platform' 
+    });
+
+    Matter.World.add(engine.world, [player, floor, platform1]);
+
+    // Game loop
+    let lastTime = Date.now();
+    const gameLoop = () => {
+      const now = Date.now();
+      const delta = now - lastTime;
+      lastTime = now;
+
+      // Handle controls
+      if (playerRef.current) {
+        const player = playerRef.current;
+        
+        if (keysPressed.current.has('ArrowLeft')) {
+          Matter.Body.setVelocity(player, { x: -5, y: player.velocity.y });
+        } else if (keysPressed.current.has('ArrowRight')) {
+          Matter.Body.setVelocity(player, { x: 5, y: player.velocity.y });
+        } else {
+          Matter.Body.setVelocity(player, { x: 0, y: player.velocity.y });
+        }
+
+        if (keysPressed.current.has(' ')) {
+          // Simple jump - only if near ground
+          if (Math.abs(player.velocity.y) < 0.5) {
+            Matter.Body.setVelocity(player, { x: player.velocity.x, y: -10 });
+          }
+        }
+      }
+
+      Matter.Engine.update(engine, delta);
+      requestRef.current = requestAnimationFrame(gameLoop);
+    };
+
+    requestRef.current = requestAnimationFrame(gameLoop);
+
+    return () => {
+      if (requestRef.current) {
+        cancelAnimationFrame(requestRef.current);
+      }
+      Matter.World.clear(engine.world, false);
+      Matter.Engine.clear(engine);
+    };
+  }, [running]);
+
+  useEffect(() => {
+    if (Platform.OS === 'web') {
+      const onKeyDown = (e: KeyboardEvent) => {
+        if (!running) return;
+        keysPressed.current.add(e.key);
+      };
+
+      const onKeyUp = (e: KeyboardEvent) => {
+        keysPressed.current.delete(e.key);
+      };
+
+      window.addEventListener('keydown', onKeyDown);
+      window.addEventListener('keyup', onKeyUp);
+
+      return () => {
+        window.removeEventListener('keydown', onKeyDown);
+        window.removeEventListener('keyup', onKeyUp);
+      };
+    }
+  }, [running]);
+
+  const renderBodies = () => {
+    if (!engineRef.current) return null;
+
+    const bodies = Matter.Composite.allBodies(engineRef.current.world);
+    
+    return bodies.map((body, index) => {
+      const width = body.bounds.max.x - body.bounds.min.x;
+      const height = body.bounds.max.y - body.bounds.min.y;
+      const x = body.position.x - width / 2;
+      const y = body.position.y - height / 2;
+
+      let color = 'gray';
+      if (body.label === 'Player') color = 'red';
+      else if (body.label === 'Floor') color = 'green';
+      else if (body.label === 'Platform') color = 'brown';
+
+      return (
+        <View
+          key={index}
+          style={{
+            position: 'absolute',
+            left: x,
+            top: y,
+            width,
+            height,
+            backgroundColor: color,
+          }}
+        />
+      );
+    });
+  };
+
+  // Force re-render on animation frame
+  const [, setTick] = useState(0);
+  useEffect(() => {
+    if (!running) return;
+    
+    const interval = setInterval(() => {
+      setTick(t => t + 1);
+    }, 16); // ~60fps
+
+    return () => clearInterval(interval);
+  }, [running]);
+
+  return (
+    <View style={styles.container}>
+      <StatusBar hidden={true} />
+      {!running ? (
+        <StartScreen onStart={() => setRunning(true)} />
+      ) : (
+        <View style={styles.gameContainer}>
+          {renderBodies()}
+        </View>
+      )}
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
-  titleContainer: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
+  container: {
+    flex: 1,
+    backgroundColor: '#fff',
   },
-  stepContainer: {
-    gap: 8,
-    marginBottom: 8,
-  },
-  reactLogo: {
-    height: 178,
-    width: 290,
-    bottom: 0,
-    left: 0,
-    position: 'absolute',
+  gameContainer: {
+    flex: 1,
+    backgroundColor: '#87CEEB',
+    position: 'relative',
   },
 });
